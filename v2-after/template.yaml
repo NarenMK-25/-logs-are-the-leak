@@ -1,0 +1,87 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'Support ticket API - AFTER state (log data protection - source fix, data protection policy, retention)'
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+
+Parameters:
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    Description: How long to keep ticket API logs
+
+Resources:
+  TicketFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      CodeUri: src/
+      Environment:
+        Variables:
+          TABLE: !Ref TicketTable
+          POWERTOOLS_SERVICE_NAME: tickets
+          POWERTOOLS_LOG_LEVEL: INFO
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TicketTable
+      Events:
+        CreateTicket:
+          Type: Api
+          Properties:
+            Path: /tickets
+            Method: post
+        Canary:
+          Type: Api
+          Properties:
+            Path: /canary
+            Method: get
+
+  # LAYER C: capped retention.
+  # LAYER B: data protection policy audits and masks emails and card numbers.
+  TicketLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${TicketFn}
+      RetentionInDays: !Ref LogRetentionDays
+      DataProtectionPolicy:
+        Name: ticket-logs-protection
+        Description: Audit and mask emails and card numbers in ticket API logs
+        Version: '2021-06-01'
+        Statement:
+          - Sid: audit
+            DataIdentifier:
+              - arn:aws:dataprotection::aws:data-identifier/EmailAddress
+              - arn:aws:dataprotection::aws:data-identifier/CreditCardNumber
+            Operation:
+              Audit:
+                FindingsDestination: {}
+          - Sid: redact
+            DataIdentifier:
+              - arn:aws:dataprotection::aws:data-identifier/EmailAddress
+              - arn:aws:dataprotection::aws:data-identifier/CreditCardNumber
+            Operation:
+              Deidentify:
+                MaskConfig: {}
+
+  TicketTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/tickets
+  CanaryUrl:
+    Value: !Sub https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/canary
+  LogGroupName:
+    Value: !Sub /aws/lambda/${TicketFn}
