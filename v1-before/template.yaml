@@ -1,0 +1,52 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'Support ticket API - BEFORE state (intentionally leaks synthetic PII into CloudWatch Logs)'
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+
+Resources:
+  TicketFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      CodeUri: src/
+      Environment:
+        Variables:
+          TABLE: !Ref TicketTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref TicketTable
+      Events:
+        CreateTicket:
+          Type: Api
+          Properties:
+            Path: /tickets
+            Method: post
+
+  # Explicit log group: no retention set (CloudWatch default = never expire),
+  # no data protection policy.
+  TicketLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${TicketFn}
+
+  TicketTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/tickets
+  LogGroupName:
+    Value: !Sub /aws/lambda/${TicketFn}
